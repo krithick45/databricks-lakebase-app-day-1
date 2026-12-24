@@ -231,6 +231,58 @@
 
     .secondary-button:hover:not(:disabled) { background: var(--row-hover); }
 
+    .cell-buttons {
+      display: flex;
+      gap: var(--space-2);
+    }
+
+    .news-button {
+      padding: 4px 10px;
+      font-size: 13px;
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .news-button:hover:not(:disabled) { background: var(--row-hover); }
+
+    .news-row > td {
+      background: #fbfcfd;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .news-content {
+      font-size: 14px;
+      padding: var(--space-2) var(--space-3);
+    }
+
+    .news-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .news-list li {
+      padding: var(--space-2) 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .news-list li:last-child { border-bottom: 0; }
+
+    .news-title {
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    a.news-title:hover { text-decoration: underline; }
+
+    .news-meta {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
     .sr-only {
       position: absolute;
       width: 1px;
@@ -282,7 +334,7 @@
   <header class="page-header">
     <div class="page-header-inner">
       <h1>Stock Watchlist</h1>
-      <p>Track previous-day closing prices for the tickers you follow.</p>
+      <p>Track previous-day closing prices and recent news for the tickers you follow.</p>
     </div>
   </header>
 
@@ -383,13 +435,27 @@
 
         const deleteTd = document.createElement("td");
         deleteTd.className = "delete-cell";
+        const rowButtons = document.createElement("div");
+        rowButtons.className = "cell-buttons";
+
+        const newsBtn = document.createElement("button");
+        newsBtn.type = "button";
+        newsBtn.className = "news-button";
+        newsBtn.textContent = "News";
+        newsBtn.setAttribute("aria-label", "Show news for " + row.symbol);
+        newsBtn.setAttribute("aria-expanded", "false");
+        newsBtn.dataset.symbol = row.symbol;
+        rowButtons.appendChild(newsBtn);
+
         const deleteBtn = document.createElement("button");
         deleteBtn.type = "button";
         deleteBtn.className = "delete-button";
         deleteBtn.textContent = "Delete";
         deleteBtn.setAttribute("aria-label", "Delete " + row.symbol);
         deleteBtn.dataset.symbol = row.symbol;
-        deleteTd.appendChild(deleteBtn);
+        rowButtons.appendChild(deleteBtn);
+
+        deleteTd.appendChild(rowButtons);
 
         tr.appendChild(symbolTd);
         tr.appendChild(priceTd);
@@ -443,7 +509,83 @@
     let pendingDeleteButton = null;
     let pendingSymbol = "";
 
+    function toggleNewsRow(tr, newsBtn) {
+      const symbol = newsBtn.dataset.symbol || "";
+      const existing = tr.nextElementSibling;
+      if (existing && existing.classList.contains("news-row")) {
+        existing.remove();
+        newsBtn.setAttribute("aria-expanded", "false");
+        return;
+      }
+
+      const newsTr = document.createElement("tr");
+      newsTr.className = "news-row";
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      const content = document.createElement("div");
+      content.className = "news-content";
+      content.textContent = "Loading news for " + symbol + "...";
+      td.appendChild(content);
+      newsTr.appendChild(td);
+      tr.insertAdjacentElement("afterend", newsTr);
+      newsBtn.setAttribute("aria-expanded", "true");
+      loadNews(symbol, content);
+    }
+
+    async function loadNews(symbol, contentEl) {
+      try {
+        const resp = await fetch("/news/" + encodeURIComponent(symbol));
+        const data = await resp.json();
+        if (!resp.ok) {
+          contentEl.textContent = data.error || "Could not load news for " + symbol + ".";
+          return;
+        }
+        contentEl.textContent = "";
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (items.length === 0) {
+          contentEl.textContent = "No recent news found for " + symbol + ".";
+          return;
+        }
+        const ul = document.createElement("ul");
+        ul.className = "news-list";
+        items.forEach(function (item) {
+          const li = document.createElement("li");
+          const headline = document.createElement(item.url ? "a" : "span");
+          headline.className = "news-title";
+          headline.textContent = item.title || "(untitled)";
+          if (item.url) {
+            headline.href = item.url;
+            headline.target = "_blank";
+            headline.rel = "noopener noreferrer";
+          }
+          li.appendChild(headline);
+
+          const metaParts = [];
+          if (item.publisher) metaParts.push(item.publisher);
+          if (item.published_at) {
+            const formatted = formatDateTime(item.published_at);
+            if (formatted !== "-") metaParts.push(formatted);
+          }
+          const meta = document.createElement("div");
+          meta.className = "news-meta";
+          meta.textContent = metaParts.join(" · ") || "-";
+          li.appendChild(meta);
+
+          ul.appendChild(li);
+        });
+        contentEl.appendChild(ul);
+      } catch (err) {
+        contentEl.textContent = "Could not load news: " + err;
+      }
+    }
+
     watchlistBody.addEventListener("click", function (e) {
+      const newsBtn = e.target.closest("button.news-button");
+      if (newsBtn && !newsBtn.disabled) {
+        toggleNewsRow(newsBtn.closest("tr"), newsBtn);
+        return;
+      }
+
       const btn = e.target.closest("button.delete-button");
       if (!btn || btn.disabled) return;
       const symbol = btn.dataset.symbol || "";

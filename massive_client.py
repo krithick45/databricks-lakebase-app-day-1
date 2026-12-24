@@ -85,3 +85,13 @@ class MassiveClient:
         """
         data = self.get(f"/v2/aggs/ticker/{symbol}/prev")
         return data
+
+    def get_ticker_news(self, symbol: str, limit: int = 10):
+        """
+        Fetch recent news headlines for a single symbol in a SINGLE API call
+        (no pagination), mirroring the rate-limit-friendly approach of
+        get_latest_price. The path follows the Polygon-style shape this client
+        already uses (/v2/reference/news?ticker=...&limit=...); adjust it to
+        match the real Massive news endpoint if it differs.
+        """
+        return self.get("/v2/reference/news", params={"ticker": symbol, "limit": limit})

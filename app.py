@@ -9,9 +9,12 @@ Run locally:
 Deploy as a Databricks App using app.yaml.
 """
 
+import hashlib
+import json
 import logging
 import os
 import re
+from datetime import datetime
 
 import requests
 from databricks.sdk import WorkspaceClient
@@ -28,6 +31,9 @@ _w = WorkspaceClient()
 
 TABLE_NAME = os.environ.get("MASSIVE_TABLE_NAME", "massive_records")
 WATCHLIST_TABLE_NAME = os.environ.get("WATCHLIST_TABLE_NAME", "watchlist")
+NEWS_TABLE_NAME = os.environ.get("NEWS_TABLE_NAME", "stock_news")
+NEWS_TTL_MINUTES = int(os.environ.get("NEWS_TTL_MINUTES", "30"))
+DEFAULT_NEWS_LIMIT = int(os.environ.get("NEWS_LIMIT", "10"))
 
 # Basic stock ticker shape check: 1-10 uppercase letters, with an optional
 # ".X" or ".XX" share-class suffix (e.g. "BRK.B"). This rejects obviously
@@ -60,6 +66,25 @@ def ensure_watchlist_table():
             PRIMARY KEY (symbol, email)
         )
         """
+    )
+
+
+def ensure_news_table():
+    """Create the cached-news table in Lakebase if it doesn't exist yet."""
+    lakebase.run_write(
+        f"""
+        CREATE TABLE IF NOT EXISTS {NEWS_TABLE_NAME} (
+            id TEXT PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            payload JSONB NOT NULL,
+            published_at TIMESTAMPTZ,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+    lakebase.run_write(
+        f"CREATE INDEX IF NOT EXISTS {NEWS_TABLE_NAME}_symbol_idx "
+        f"ON {NEWS_TABLE_NAME} (symbol, published_at DESC)"
     )
 
 
@@ -221,6 +246,154 @@ def remove_from_watchlist(symbol):
         return jsonify({"error": f"{symbol} is not in your watchlist"}), 404
 
     return jsonify({"deleted": symbol})
+
+
+@app.route("/news/<symbol>")
+def get_stock_news(symbol):
+    """Return recent news headlines for one of the user's watchlist symbols.
+
+    The Massive news call is cached in the stock_news Lakebase table for
+    NEWS_TTL_MINUTES (default 30) so repeatedly expanding a ticker's news row
+    doesn't burn API calls - the same rate-limit-friendly philosophy as the
+    single-call latest-price lookup. Pass ?refresh=1 to force a fresh fetch.
+    """
+    symbol = symbol.strip().upper() if isinstance(symbol, str) else ""
+    if not symbol or not _TICKER_RE.match(symbol):
+        return jsonify({"error": f"Invalid ticker symbol: {symbol!r}"}), 400
+
+    ensure_watchlist_table()
+    ensure_news_table()
+
+    # News is only served for symbols on the *current user's* watchlist,
+    # so the endpoint can't be used as a free proxy for arbitrary tickers.
+    email = _current_user_email()
+    on_watchlist = lakebase.run_query(
+        f"SELECT symbol FROM {WATCHLIST_TABLE_NAME} WHERE symbol = %s AND email = %s LIMIT 1",
+        (symbol, email),
+    )
+    if not on_watchlist:
+        return jsonify({"error": f"{symbol} is not in your watchlist"}), 404
+
+    limit = max(1, min(int(request.args.get("limit", DEFAULT_NEWS_LIMIT)), 50))
+    refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
+
+    if not refresh:
+        cached = lakebase.run_query(
+            f"""
+            SELECT payload FROM {NEWS_TABLE_NAME}
+            WHERE symbol = %s AND fetched_at > now() - make_interval(mins => %s)
+            ORDER BY published_at DESC NULLS LAST
+            LIMIT %s
+            """,
+            (symbol, NEWS_TTL_MINUTES, limit),
+        )
+        if cached:
+            return jsonify(
+                {"symbol": symbol, "cached": True, "items": [row["payload"] for row in cached]}
+            )
+
+    client = MassiveClient()
+    try:
+        data = client.get_ticker_news(symbol, limit=limit)
+    except requests.HTTPError:
+        return jsonify({"error": f"Could not fetch news for {symbol} from Massive"}), 502
+
+    items = _extract_news_items(data)
+    if items is None:
+        logger.error("Unexpected news response shape for %s: %s", symbol, str(data)[:500])
+        return jsonify({"error": f"Unexpected news response for {symbol}"}), 502
+
+    # Replace any previously cached headlines for this symbol in one
+    # transaction so the table always reflects the latest fetch.
+    with lakebase.get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"DELETE FROM {NEWS_TABLE_NAME} WHERE symbol = %s", (symbol,))
+            for item in items:
+                cur.execute(
+                    f"""
+                    INSERT INTO {NEWS_TABLE_NAME} (id, symbol, payload, published_at, fetched_at)
+                    VALUES (%s, %s, %s, %s, now())
+                    """,
+                    (item["id"], symbol, json.dumps(item), item["published_at"]),
+                )
+            conn.commit()
+
+    return jsonify({"symbol": symbol, "cached": False, "items": items})
+
+
+def _normalize_published(value) -> str | None:
+    """Best-effort conversion of a published timestamp to an ISO 8601 string.
+
+    Polygon-style news responses use e.g. "2024-05-01T14:30:00Z". Anything
+    that can't be parsed as ISO 8601 is stored as NULL rather than failing
+    the whole insert.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _extract_news_items(data) -> list[dict] | None:
+    """Normalize a Massive news response into a flat list of headline dicts.
+
+    Tolerates the common response shapes ({"results": [...]}, {"items": [...]},
+    a bare list, ...) and the common field names for id/title/url/publisher/
+    published time, mirroring the defensive style of _extract_latest_price.
+    Returns None only if the response contains no recognizable list of
+    articles (so the caller can surface an error instead of "no news").
+    """
+    items = None
+    if isinstance(data, dict):
+        for key in ("results", "items", "news", "articles", "data"):
+            if isinstance(data.get(key), list):
+                items = data[key]
+                break
+    elif isinstance(data, list):
+        items = data
+
+    if items is None:
+        return None
+
+    normalized: list[dict] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        title = raw.get("title") or raw.get("headline")
+        if not title:
+            continue
+        url = raw.get("article_url") or raw.get("url") or raw.get("link")
+        publisher = raw.get("publisher") or raw.get("source") or raw.get("publisher_name")
+        if isinstance(publisher, dict):
+            publisher = publisher.get("name")
+        published = _normalize_published(
+            raw.get("published_utc")
+            or raw.get("published_at")
+            or raw.get("datetime")
+            or raw.get("published")
+        )
+        item_id = str(raw.get("id") or raw.get("article_id") or raw.get("news_id") or "")
+        if not item_id:
+            # Stable hash of url+title so repeated fetches dedupe cleanly
+            # via the table's primary key.
+            item_id = hashlib.sha256((str(url) + "|" + str(title)).encode("utf-8")).hexdigest()[:32]
+        summary = raw.get("description") or raw.get("summary") or ""
+        normalized.append(
+            {
+                "id": item_id,
+                "title": str(title),
+                "url": str(url) if url else None,
+                "publisher": str(publisher) if publisher else None,
+                "published_at": published,
+                "summary": str(summary) if summary else None,
+            }
+        )
+    return normalized
 
 
 def _extract_latest_price(data: dict) -> float | None:
