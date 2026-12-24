@@ -2,93 +2,383 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Massive Stock Watchlist</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stock Watchlist</title>
   <style>
-    body { font-family: -apple-system, Arial, sans-serif; max-width: 560px; margin: 60px auto; color: #222; }
-    h1 { font-size: 20px; }
-    label { display: block; margin-top: 16px; font-weight: 600; }
-    input[type="text"] { width: 100%; padding: 8px; margin-top: 6px; box-sizing: border-box; }
-    button { margin-top: 16px; padding: 8px 16px; cursor: pointer; }
-    #result { margin-top: 20px; white-space: pre-wrap; background: #f6f6f6; padding: 12px; border-radius: 6px; min-height: 20px; }
-    .hint { color: #777; font-size: 13px; margin-top: 4px; }
-    table { width: 100%; margin-top: 24px; border-collapse: collapse; }
-    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #ddd; }
-    th { font-size: 13px; color: #555; text-transform: uppercase; }
+    :root {
+      --accent: #1e4e8c;
+      --accent-dark: #163a6b;
+      --text: #24292f;
+      --text-muted: #57606a;
+      --bg: #f2f4f7;
+      --card: #ffffff;
+      --border: #d8dde3;
+      --row-hover: #eef3fa;
+      --success: #1a7f37;
+      --success-bg: #eaf6ee;
+      --error: #b42318;
+      --error-bg: #fdecea;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --radius: 8px;
+      --shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .page-header {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .page-header-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: var(--space-5) var(--space-4);
+    }
+
+    .page-header h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+    }
+
+    .page-header p {
+      margin: var(--space-1) 0 0;
+      font-size: 14px;
+      color: #d7e3f4;
+    }
+
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: var(--space-6) var(--space-4);
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: var(--space-5);
+      margin-bottom: var(--space-5);
+    }
+
+    .form-row {
+      display: flex;
+      gap: var(--space-3);
+      align-items: flex-end;
+      flex-wrap: wrap;
+    }
+
+    .field { flex: 1 1 240px; }
+
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: var(--space-1);
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 10px var(--space-3);
+      font-size: 16px;
+      font-family: var(--font);
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    button {
+      padding: 10px var(--space-5);
+      font-size: 16px;
+      font-family: var(--font);
+      font-weight: 600;
+      color: #ffffff;
+      background: var(--accent);
+      border: 1px solid var(--accent-dark);
+      border-radius: var(--radius);
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { background: var(--accent-dark); }
+
+    button:disabled {
+      background: var(--text-muted);
+      border-color: var(--text-muted);
+      cursor: not-allowed;
+    }
+
+    input[type="text"]:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    #result {
+      margin: var(--space-4) 0 0;
+      font-size: 15px;
+    }
+
+    #result:empty { display: none; }
+
+    #result.success {
+      color: var(--success);
+      background: var(--success-bg);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius);
+    }
+
+    #result.error {
+      color: var(--error);
+      background: var(--error-bg);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius);
+    }
+
+    .card-heading {
+      margin: 0 0 var(--space-2);
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .watchlist-owner {
+      margin: 0 0 var(--space-3);
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    .table-status {
+      margin: 0;
+      font-size: 15px;
+      color: var(--text-muted);
+      padding: var(--space-4) 0;
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 15px;
+    }
+
+    th, td {
+      padding: var(--space-2) var(--space-3);
+      text-align: left;
+    }
+
+    th {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 2px solid var(--border);
+    }
+
+    td { border-bottom: 1px solid var(--border); }
+
+    tbody tr:hover td { background: var(--row-hover); }
+
+    .symbol-cell { font-weight: 700; }
+
+    .price-cell {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 600px) {
+      .form-row { flex-direction: column; align-items: stretch; }
+      button { width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <h1>Stock Watchlist</h1>
-  <p class="hint">Enter a single ticker symbol. This sends exactly ONE call to the Massive API to fetch the latest price, then adds it to your watchlist.</p>
+  <header class="page-header">
+    <div class="page-header-inner">
+      <h1>Stock Watchlist</h1>
+      <p>Track previous-day closing prices for the tickers you follow.</p>
+    </div>
+  </header>
 
-  <form id="stock-form">
-    <label for="symbol">Ticker symbol</label>
-    <input type="text" id="symbol" name="symbol" placeholder="AAPL" required>
-    <button type="submit">Add to watchlist</button>
-  </form>
+  <main>
+    <form id="stock-form" class="card">
+      <div class="form-row">
+        <div class="field">
+          <label for="symbol">Ticker symbol</label>
+          <input type="text" id="symbol" name="symbol" placeholder="AAPL" autocomplete="off" spellcheck="false" required>
+        </div>
+        <button type="submit" id="add-button">Add to watchlist</button>
+      </div>
+      <div id="result" aria-live="polite"></div>
+    </form>
 
-  <div id="result"></div>
-
-  <table id="watchlist-table">
-    <thead>
-      <tr>
-        <th>Symbol</th>
-        <th>Email</th>
-        <th>Latest price</th>
-        <th>Updated</th>
-      </tr>
-    </thead>
-    <tbody id="watchlist-body"></tbody>
-  </table>
+    <section class="card">
+      <h2 class="card-heading">My watchlist</h2>
+      <p class="watchlist-owner" id="watchlist-owner"></p>
+      <p class="table-status" id="table-status">Loading watchlist...</p>
+      <div class="table-wrap">
+        <table id="watchlist-table">
+          <thead>
+            <tr>
+              <th scope="col">Symbol</th>
+              <th scope="col" class="price-cell">Previous close</th>
+              <th scope="col">Updated</th>
+            </tr>
+          </thead>
+          <tbody id="watchlist-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 
   <script>
     const form = document.getElementById("stock-form");
+    const symbolInput = document.getElementById("symbol");
+    const addButton = document.getElementById("add-button");
     const resultEl = document.getElementById("result");
     const watchlistBody = document.getElementById("watchlist-body");
+    const watchlistTable = document.getElementById("watchlist-table");
+    const tableStatus = document.getElementById("table-status");
+    const watchlistOwner = document.getElementById("watchlist-owner");
+
+    function showMessage(text, kind) {
+      resultEl.textContent = text;
+      resultEl.className = kind || "";
+    }
+
+    function clearMessage() {
+      resultEl.textContent = "";
+      resultEl.className = "";
+    }
+
+    function formatPrice(value) {
+      if (value === null || value === undefined || value === "") return "-";
+      const n = Number(value);
+      return Number.isFinite(n) ? "$" + n.toFixed(2) : "-";
+    }
+
+    function formatDateTime(value) {
+      if (!value) return "-";
+      const d = new Date(value);
+      if (isNaN(d.getTime())) return "-";
+      return d.toLocaleString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    }
+
+    function renderWatchlist(rows) {
+      watchlistBody.textContent = "";
+      rows.forEach(function (row) {
+        const tr = document.createElement("tr");
+
+        const symbolTd = document.createElement("td");
+        symbolTd.className = "symbol-cell";
+        symbolTd.textContent = row.symbol;
+
+        const priceTd = document.createElement("td");
+        priceTd.className = "price-cell";
+        priceTd.textContent = formatPrice(row.latest_price);
+
+        const updatedTd = document.createElement("td");
+        updatedTd.textContent = formatDateTime(row.updated_at);
+
+        tr.appendChild(symbolTd);
+        tr.appendChild(priceTd);
+        tr.appendChild(updatedTd);
+        watchlistBody.appendChild(tr);
+      });
+    }
 
     async function loadWatchlist() {
+      tableStatus.textContent = "Loading watchlist...";
+      watchlistTable.style.display = "none";
       try {
         const resp = await fetch("/watchlist");
         const data = await resp.json();
         if (!resp.ok) {
-          resultEl.textContent = "Error loading watchlist: " + (data.error || resp.statusText);
+          tableStatus.textContent = "";
+          showMessage("Could not load the watchlist: " + (data.error || resp.statusText), "error");
           return;
         }
-        watchlistBody.innerHTML = "";
-        data.forEach((row) => {
-          const tr = document.createElement("tr");
-          const price = row.latest_price !== null && row.latest_price !== undefined
-            ? Number(row.latest_price).toFixed(2)
-            : "-";
-          const updated = row.updated_at ? new Date(row.updated_at).toLocaleString() : "-";
-          tr.innerHTML = `<td>${row.symbol}</td><td>${row.email || "-"}</td><td>${price}</td><td>${updated}</td>`;
-          watchlistBody.appendChild(tr);
-        });
+        if (Array.isArray(data) && data.length > 0) {
+          watchlistOwner.textContent = "Signed in as " + (data[0].email || "unknown");
+          renderWatchlist(data);
+          tableStatus.textContent = "";
+          watchlistTable.style.display = "";
+        } else {
+          watchlistOwner.textContent = "";
+          watchlistBody.textContent = "";
+          tableStatus.textContent = "Your watchlist is empty. Add a ticker above to start tracking it.";
+        }
       } catch (err) {
-        resultEl.textContent = "Failed to load watchlist: " + err;
+        tableStatus.textContent = "";
+        showMessage("Could not load the watchlist: " + err, "error");
       }
     }
 
-    form.addEventListener("submit", async (e) => {
+    symbolInput.addEventListener("input", function () {
+      const start = symbolInput.selectionStart;
+      const end = symbolInput.selectionEnd;
+      const upper = symbolInput.value.toUpperCase();
+      if (upper !== symbolInput.value) {
+        symbolInput.value = upper;
+        symbolInput.setSelectionRange(start, end);
+      }
+    });
+
+    form.addEventListener("submit", async function (e) {
       e.preventDefault();
-      const symbol = document.getElementById("symbol").value;
-      resultEl.textContent = "Adding to watchlist...";
+      const symbol = symbolInput.value.trim().toUpperCase();
+      if (!symbol) {
+        showMessage("Please enter a ticker symbol.", "error");
+        symbolInput.focus();
+        return;
+      }
+
+      addButton.disabled = true;
+      addButton.textContent = "Adding...";
+      clearMessage();
 
       try {
         const resp = await fetch("/watchlist", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ symbol }),
+          body: JSON.stringify({ symbol: symbol })
         });
         const data = await resp.json();
         if (!resp.ok) {
-          resultEl.textContent = "Error: " + (data.error || resp.statusText);
+          showMessage("Error: " + (data.error || resp.statusText), "error");
           return;
         }
-        resultEl.textContent = "Added " + data.symbol + " at price " + data.latest_price;
-        document.getElementById("symbol").value = "";
+        showMessage("Added " + data.symbol + " at " + formatPrice(data.latest_price) + " (previous close).", "success");
+        symbolInput.value = "";
         loadWatchlist();
       } catch (err) {
-        resultEl.textContent = "Request failed: " + err;
+        showMessage("Request failed: " + err, "error");
+      } finally {
+        addButton.disabled = false;
+        addButton.textContent = "Add to watchlist";
       }
     });
 
