@@ -197,6 +197,32 @@ def add_to_watchlist():
     return jsonify({"symbol": symbol, "email": email, "latest_price": price})
 
 
+@app.route("/watchlist/<symbol>", methods=["DELETE"])
+def remove_from_watchlist(symbol):
+    """
+    Remove a symbol from the current user's watchlist. The email always comes
+    from the authenticated user (_current_user_email), never the browser.
+    """
+    ensure_watchlist_table()
+
+    symbol = symbol.strip().upper() if isinstance(symbol, str) else ""
+
+    if not symbol or not _TICKER_RE.match(symbol):
+        return jsonify({"error": f"Invalid ticker symbol: {symbol!r}"}), 400
+
+    email = _current_user_email()
+
+    deleted = lakebase.run_write(
+        f"DELETE FROM {WATCHLIST_TABLE_NAME} WHERE symbol = %s AND email = %s",
+        (symbol, email),
+    )
+
+    if not deleted:
+        return jsonify({"error": f"{symbol} is not in your watchlist"}), 404
+
+    return jsonify({"deleted": symbol})
+
+
 def _extract_latest_price(data: dict) -> float | None:
     """Pull the trade price out of the Massive 'previous close' response shape.
 

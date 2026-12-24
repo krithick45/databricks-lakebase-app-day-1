@@ -203,9 +203,78 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .delete-cell { white-space: nowrap; }
+
+    .delete-button {
+      padding: 4px 10px;
+      font-size: 13px;
+      color: var(--error);
+      background: transparent;
+      border: 1px solid var(--error);
+      border-radius: var(--radius);
+    }
+
+    .delete-button:hover:not(:disabled) { background: var(--error-bg); }
+
+    .delete-button:disabled {
+      color: var(--text-muted);
+      background: transparent;
+      border-color: var(--border);
+      cursor: not-allowed;
+    }
+
+    .secondary-button {
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--border);
+    }
+
+    .secondary-button:hover:not(:disabled) { background: var(--row-hover); }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    #confirm-dialog {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+      padding: var(--space-5);
+      max-width: 360px;
+      width: calc(100vw - 2 * var(--space-4));
+    }
+
+    #confirm-dialog::backdrop { background: rgba(16, 24, 40, 0.4); }
+
+    #confirm-dialog p {
+      margin: 0;
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--space-2);
+      margin-top: var(--space-4);
+    }
+
+    .dialog-actions button {
+      padding: 8px var(--space-4);
+      font-size: 14px;
+    }
+
     @media (max-width: 600px) {
       .form-row { flex-direction: column; align-items: stretch; }
-      button { width: 100%; }
+      .form-row button { width: 100%; }
     }
   </style>
 </head>
@@ -240,6 +309,7 @@
               <th scope="col">Symbol</th>
               <th scope="col" class="price-cell">Previous close</th>
               <th scope="col">Updated</th>
+              <th scope="col" class="delete-cell"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody id="watchlist-body"></tbody>
@@ -247,6 +317,14 @@
       </div>
     </section>
   </main>
+
+  <dialog id="confirm-dialog">
+    <p id="confirm-message"></p>
+    <div class="dialog-actions">
+      <button type="button" id="cancel-delete" class="secondary-button">Cancel</button>
+      <button type="button" id="confirm-delete" class="delete-button">Delete</button>
+    </div>
+  </dialog>
 
   <script>
     const form = document.getElementById("stock-form");
@@ -303,9 +381,20 @@
         const updatedTd = document.createElement("td");
         updatedTd.textContent = formatDateTime(row.updated_at);
 
+        const deleteTd = document.createElement("td");
+        deleteTd.className = "delete-cell";
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "delete-button";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.setAttribute("aria-label", "Delete " + row.symbol);
+        deleteBtn.dataset.symbol = row.symbol;
+        deleteTd.appendChild(deleteBtn);
+
         tr.appendChild(symbolTd);
         tr.appendChild(priceTd);
         tr.appendChild(updatedTd);
+        tr.appendChild(deleteTd);
         watchlistBody.appendChild(tr);
       });
     }
@@ -345,6 +434,66 @@
         symbolInput.value = upper;
         symbolInput.setSelectionRange(start, end);
       }
+    });
+
+    const confirmDialog = document.getElementById("confirm-dialog");
+    const confirmMessage = document.getElementById("confirm-message");
+    const confirmDeleteBtn = document.getElementById("confirm-delete");
+    const cancelDeleteBtn = document.getElementById("cancel-delete");
+    let pendingDeleteButton = null;
+    let pendingSymbol = "";
+
+    watchlistBody.addEventListener("click", function (e) {
+      const btn = e.target.closest("button.delete-button");
+      if (!btn || btn.disabled) return;
+      const symbol = btn.dataset.symbol || "";
+      if (typeof confirmDialog.showModal === "function") {
+        pendingDeleteButton = btn;
+        pendingSymbol = symbol;
+        confirmMessage.textContent = "Remove " + symbol + " from your watchlist?";
+        confirmDialog.showModal();
+      } else if (window.confirm("Remove " + symbol + " from your watchlist?")) {
+        beginDelete(symbol, btn);
+      }
+    });
+
+    async function beginDelete(symbol, btn) {
+      btn.disabled = true;
+      btn.textContent = "Deleting...";
+      try {
+        const resp = await fetch("/watchlist/" + encodeURIComponent(symbol), {
+          method: "DELETE"
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showMessage(data.error || "Could not remove " + symbol + ".", "error");
+          btn.disabled = false;
+          btn.textContent = "Delete";
+          return;
+        }
+        showMessage(symbol + " removed", "success");
+        loadWatchlist();
+      } catch (err) {
+        showMessage("Request failed: " + err, "error");
+        btn.disabled = false;
+        btn.textContent = "Delete";
+      }
+    }
+
+    confirmDeleteBtn.addEventListener("click", function () {
+      const symbol = pendingSymbol;
+      const btn = pendingDeleteButton;
+      confirmDialog.close();
+      if (symbol && btn) beginDelete(symbol, btn);
+    });
+
+    cancelDeleteBtn.addEventListener("click", function () {
+      confirmDialog.close();
+    });
+
+    confirmDialog.addEventListener("close", function () {
+      pendingDeleteButton = null;
+      pendingSymbol = "";
     });
 
     form.addEventListener("submit", async function (e) {
